@@ -1,0 +1,50 @@
+# Follows NanoTorrent's latest GitHub release: when it is newer than the
+# manifest, writes the new version, URL and the installer's sha256 - what the
+# manifest's own "autoupdate" rule describes - and commits. Needs no secrets -
+# the release is public and the commit goes to this repo.
+#
+# GitHub switches a schedule off in a public repo after 60 days without any
+# activity there. The update commits count, so it only lapses if NanoTorrent
+# goes two months without a release; re-enable it under Actions if it does.
+
+name: Update manifest
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Follow the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: bucket/nanotorrent.json
+        run: |
+          set -euo pipefail
+          tag=$(gh release view -R Power2All/nanotorrent --json tagName -q .tagName)
+          ver=${tag#v}
+          cur=$(jq -r .version "$MANIFEST")
+          if [ "$ver" = "$cur" ]; then echo "already at $ver"; exit 0; fi
+
+          exe="NanoTorrent-$ver-Setup.exe"
+          gh release download "$tag" -R Power2All/nanotorrent -p "$exe" -O "$RUNNER_TEMP/$exe"
+          sha=$(sha256sum "$RUNNER_TEMP/$exe" | cut -d' ' -f1)
+          url="https://github.com/Power2All/nanotorrent/releases/download/$tag/$exe#/dl.7z"
+          jq --indent 4 --arg v "$ver" --arg u "$url" --arg h "$sha" \
+            '.version = $v | .architecture."64bit".url = $u | .architecture."64bit".hash = $h' \
+            "$MANIFEST" > "$RUNNER_TEMP/m.json"
+          mv "$RUNNER_TEMP/m.json" "$MANIFEST"
+          git diff
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "nanotorrent $ver"
+          git push
